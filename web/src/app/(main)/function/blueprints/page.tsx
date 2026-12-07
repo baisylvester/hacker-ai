@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react";
 
 import Link from "next/link";
 
-import { ArrowRight, Download, Layers3, RefreshCw, ScanLine } from "lucide-react";
+import { ArrowRight, Copy, Download, Layers3, RefreshCw, ScanLine } from "lucide-react";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
@@ -22,9 +22,11 @@ import {
   blueprintDiagram,
   blueprintMarkdown,
   createBlueprintTask,
+  generateSiteRebuildPrompt,
   reconstructionBrief,
 } from "@/lib/bombai";
 import { type BlueprintReview, loadBlueprintArtifacts } from "@/lib/bombai-artifacts";
+import { MOCK } from "@/lib/mock/enabled";
 import { setVisibleInterval } from "@/lib/polling";
 import type { Task } from "@/lib/types";
 
@@ -55,6 +57,10 @@ export default function BlueprintsPage() {
   const [target, setTarget] = useState("");
   const [name, setName] = useState("");
   const [brief, setBrief] = useState("");
+  const [generatedPrompt, setGeneratedPrompt] = useState<{ inputs: string; text: string } | null>(null);
+  const promptRef = useRef<HTMLTextAreaElement>(null);
+  const promptInputs = JSON.stringify([target, name, brief]);
+  const currentPrompt = generatedPrompt?.inputs === promptInputs ? generatedPrompt.text : "";
   const [authorized, setAuthorized] = useState(false);
   const [creating, setCreating] = useState(false);
   const creatingRef = useRef(false);
@@ -146,8 +152,29 @@ export default function BlueprintsPage() {
     };
   }, [selectedTask, selectedTarget, refresh]);
 
-  async function create(e: React.FormEvent) {
+  function generatePrompt(e: React.FormEvent) {
     e.preventDefault();
+    try {
+      setGeneratedPrompt({ inputs: promptInputs, text: generateSiteRebuildPrompt(target, name, brief) });
+    } catch (err) {
+      setGeneratedPrompt(null);
+      toast.error(err instanceof Error ? err.message : t("Could not generate prompt."));
+    }
+  }
+
+  async function copyPrompt() {
+    if (!currentPrompt) return;
+    try {
+      await navigator.clipboard.writeText(currentPrompt);
+      toast.success(t("Prompt copied."));
+    } catch {
+      promptRef.current?.focus();
+      promptRef.current?.select();
+      toast.message(t("Automatic copy is unavailable. Copy the selected prompt manually."));
+    }
+  }
+
+  async function create() {
     if (!authorized || creatingRef.current) return;
     creatingRef.current = true;
     setCreating(true);
@@ -173,18 +200,21 @@ export default function BlueprintsPage() {
   return (
     <div className="mx-auto flex w-full max-w-7xl flex-col gap-6">
       <header className="rounded-2xl border bg-gradient-to-br from-orange-500/10 via-background to-background p-6 md:p-8">
+        {MOCK && (
+          <p role="status" className="mb-4 rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-sm">
+            {t("Observation tasks are in demo mode. Prompt generation works locally and does not contact the website.")}
+          </p>
+        )}
         <div className="mb-3 flex items-center gap-2 font-medium text-orange-600 text-sm">
           <ScanLine className="size-4" /> BombAI
         </div>
         <h1 className="font-semibold text-3xl tracking-tight">{t("From website to blueprint")}</h1>
         <p className="mt-3 max-w-3xl text-muted-foreground">
-          {t(
-            "Observe an authorized website, map its behavior, and prepare an evidence-backed specification for an independent implementation.",
-          )}
+          {t("Enter a website URL to generate a prompt for architecture analysis and a working reconstruction.")}
         </p>
         <p className="mt-3 text-muted-foreground text-sm">
           {t(
-            "Blueprint generation only. Application code generation and automated comparison are not included in this version.",
+            "Run the generated prompt in your coding agent to inspect the target and build the application. BombAI does not execute the prompt automatically.",
           )}
         </p>
       </header>
@@ -193,10 +223,10 @@ export default function BlueprintsPage() {
         <div className="space-y-6">
           <Card>
             <CardHeader>
-              <CardTitle>{t("New blueprint task")}</CardTitle>
+              <CardTitle>{t("Create a website prompt")}</CardTitle>
             </CardHeader>
             <CardContent>
-              <form onSubmit={create} className="space-y-4">
+              <form onSubmit={generatePrompt} className="space-y-4">
                 <div className="space-y-2">
                   <Label htmlFor="bombai-target">{t("Website URL")}</Label>
                   <Input
@@ -214,7 +244,7 @@ export default function BlueprintsPage() {
                   <Input id="bombai-name" maxLength={120} value={name} onChange={(e) => setName(e.target.value)} />
                 </div>
                 <div className="space-y-2">
-                  <Label htmlFor="bombai-brief">{t("Observation brief")}</Label>
+                  <Label htmlFor="bombai-brief">{t("Rebuild requirements")}</Label>
                   <Textarea
                     id="bombai-brief"
                     maxLength={8000}
@@ -222,29 +252,47 @@ export default function BlueprintsPage() {
                     value={brief}
                     onChange={(e) => setBrief(e.target.value)}
                     placeholder={t(
-                      "Describe the pages, roles and workflows to document. Use synthetic examples; add test credentials in the task controls.",
+                      "Describe the pages, design, features and workflows to recreate. Do not include credentials.",
                     )}
                   />
                 </div>
-                <label className="flex items-start gap-2 text-sm">
-                  <input
-                    type="checkbox"
-                    className="mt-1"
-                    checked={authorized}
-                    onChange={(e) => setAuthorized(e.target.checked)}
-                    required
-                  />
-                  <span>{t("I own this website or have permission to assess and document it.")}</span>
-                </label>
-                <p className="text-muted-foreground text-xs">
+                <p className="text-muted-foreground text-sm">
                   {t(
-                    "The selected hostname is scoped explicitly. Additional hosts require approval. Your configured model, sandbox and execution rules apply.",
+                    "Generate a ready-to-copy analysis and rebuild prompt. This works locally without contacting the website or starting an observation task.",
                   )}
                 </p>
-                <Button className="w-full" disabled={!authorized || creating} type="submit">
-                  {creating ? t("Starting…") : t("Start observation")}
+                <Button className="w-full" type="submit" disabled={!target.trim()}>
+                  {t("Generate prompt")}
                   <ArrowRight className="size-4" />
                 </Button>
+                <details className="rounded-lg border p-3">
+                  <summary className="cursor-pointer font-medium text-sm">{t("Run an observation task")}</summary>
+                  <div className="mt-4 space-y-4">
+                    <label className="flex items-start gap-2 text-sm">
+                      <input
+                        type="checkbox"
+                        className="mt-1"
+                        checked={authorized}
+                        onChange={(e) => setAuthorized(e.target.checked)}
+                      />
+                      <span>{t("I own this website or have permission to assess and document it.")}</span>
+                    </label>
+                    <p className="text-muted-foreground text-xs">
+                      {t(
+                        "The selected hostname is scoped explicitly. Additional hosts require approval. Your configured model, sandbox and execution rules apply.",
+                      )}
+                    </p>
+                    <Button
+                      className="w-full"
+                      disabled={!authorized || creating}
+                      type="button"
+                      onClick={() => void create()}
+                    >
+                      {creating ? t("Starting…") : t("Start observation")}
+                      <ArrowRight className="size-4" />
+                    </Button>
+                  </div>
+                </details>
               </form>
             </CardContent>
           </Card>
@@ -281,14 +329,51 @@ export default function BlueprintsPage() {
         </div>
 
         <div className="min-w-0 space-y-5" aria-busy={loading}>
-          {!taskId && (
+          {currentPrompt && (
+            <Card>
+              <CardHeader>
+                <CardTitle>{t("Architecture and rebuild prompt")}</CardTitle>
+              </CardHeader>
+              <CardContent className="space-y-4">
+                <p className="text-muted-foreground text-sm">
+                  {t(
+                    "These are instructions for an AI agent, not findings about the website. Review the prompt, then copy it into your coding agent.",
+                  )}
+                </p>
+                <div className="flex flex-wrap gap-2">
+                  <Button type="button" onClick={() => void copyPrompt()}>
+                    <Copy className="size-4" />
+                    {t("Copy prompt")}
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={() => download(currentPrompt, "bombai-site-rebuild-prompt.txt", "text/plain")}
+                  >
+                    <Download className="size-4" />
+                    {t("Download prompt")}
+                  </Button>
+                </div>
+                <Label htmlFor="bombai-generated-prompt">{t("Generated prompt")}</Label>
+                <Textarea
+                  id="bombai-generated-prompt"
+                  ref={promptRef}
+                  readOnly
+                  value={currentPrompt}
+                  rows={24}
+                  className="max-h-[70vh] resize-y font-mono text-xs"
+                />
+              </CardContent>
+            </Card>
+          )}
+          {!taskId && !currentPrompt && (
             <Card>
               <CardContent className="flex min-h-64 flex-col items-center justify-center gap-3 text-center">
                 <Layers3 className="size-9 text-orange-500" />
                 <h2 className="font-semibold text-xl">{t("An architecture you can inspect")}</h2>
                 <p className="max-w-md text-muted-foreground">
                   {t(
-                    "Create or select a task to review pages, API contracts, workflows, design components and implementation gaps.",
+                    "Enter a website URL and select Generate prompt. Observation tasks are available separately for collecting evidence.",
                   )}
                 </p>
               </CardContent>

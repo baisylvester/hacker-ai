@@ -5,12 +5,28 @@ into evidence-backed architecture and independent implementation specifications.
 
 ## Use
 
+### Generate a prompt without a backend
+
+Open **Blueprints**, enter a website URL and optional project name/rebuild
+requirements, then select **Generate prompt**. Copy the result into your coding
+agent or download it as a text file. This action runs locally, needs no task,
+model profile or execution backend, and never contacts the target. It produces
+instructions rather than pretending to have analyzed the website.
+
+The prompt covers public-page observation, evidence-backed architecture mapping,
+an independent implementation, and visual/functional validation. It separates
+observed facts from inferred or unknown internals. Restricted areas still require
+explicit authorization. Editing any input invalidates the generated text until
+you regenerate it, so a previous target's prompt cannot be exported accidentally.
+
+### Collect blueprint evidence with observation tasks
+
 1. Deploy with the existing ARTEX installation instructions. Configure an LLM
    profile and the required runner/worker/egress sandbox. Configure browser tools
    if browser-based observation is needed. BombAI introduces no extra service.
 2. Open **Blueprints** (`/function/blueprints`). Enter a clean HTTP(S) URL, project
    name and observation brief. Confirm your authority to document the target.
-3. Start observation. The existing task API creates a normal task with the
+3. Expand **Run an observation task** and start observation. The existing task API creates a normal task with the
    `BOMBAI_BLUEPRINT_V1` contract, an exact-host allow rule, target gate enabled,
    coverage enabled, a one-hour deadline and a seed worker intent. The current
    model profile and normal task admission/sandbox checks apply.
