@@ -1,0 +1,534 @@
+"use client";
+
+import { useEffect, useRef, useState } from "react";
+
+import Link from "next/link";
+
+import { ArrowRight, Download, Layers3, RefreshCw, ScanLine } from "lucide-react";
+import { toast } from "sonner";
+
+import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Textarea } from "@/components/ui/textarea";
+import { useQueryState } from "@/hooks/use-query-state";
+import { t } from "@/i18n";
+import { api } from "@/lib/api";
+import {
+  BLUEPRINT_SECTIONS,
+  type BlueprintSection,
+  BOMBAI_MARKER,
+  blueprintDiagram,
+  blueprintMarkdown,
+  createBlueprintTask,
+  reconstructionBrief,
+} from "@/lib/bombai";
+import { type BlueprintReview, loadBlueprintArtifacts } from "@/lib/bombai-artifacts";
+import { setVisibleInterval } from "@/lib/polling";
+import type { Task } from "@/lib/types";
+
+const SECTION_LABELS: Record<BlueprintSection, string> = {
+  pages: "Pages",
+  components: "Components",
+  workflows: "Workflows",
+  api: "API contracts",
+  data: "Data model",
+  authentication: "Authentication",
+  integrations: "Integrations",
+  deployment: "Deployment",
+};
+const EMPTY_REVIEW: BlueprintReview = { blueprint: null, artifacts: [], errors: [], pendingRuns: 0 };
+
+function download(content: string, filename: string, type: string) {
+  const url = URL.createObjectURL(new Blob([content], { type }));
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  document.body.append(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+export default function BlueprintsPage() {
+  const [target, setTarget] = useState("");
+  const [name, setName] = useState("");
+  const [brief, setBrief] = useState("");
+  const [authorized, setAuthorized] = useState(false);
+  const [creating, setCreating] = useState(false);
+  const creatingRef = useRef(false);
+  const [tasks, setTasks] = useState<Task[]>([]);
+  const [taskId, setTaskId] = useQueryState("task", "");
+  const [listLoading, setListLoading] = useState(true);
+  const [listError, setListError] = useState("");
+  const [refresh, setRefresh] = useState(0);
+  const [review, setReview] = useState<BlueprintReview>(EMPTY_REVIEW);
+  const [reviewTaskId, setReviewTaskId] = useState("");
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState("");
+  const [taskStatus, setTaskStatus] = useState("");
+  const [section, setSection] = useState<BlueprintSection>("pages");
+  const [reviewed, setReviewed] = useState(false);
+  const selectedTask = tasks.find((task) => task.id === taskId);
+  const selectedTarget = selectedTask?.description.match(/^Target: (https?:\/\/[^\r\n]+)$/m)?.[1] ?? "";
+
+  useEffect(() => {
+    let cancelled = false;
+    setListLoading(true);
+    setListError("");
+    api
+      .tasks()
+      .then(({ tasks: items }) => {
+        if (!cancelled) setTasks(items.filter((task) => task.description.startsWith(`${BOMBAI_MARKER}\n`)));
+      })
+      .catch((err: unknown) => {
+        if (!cancelled) setListError(err instanceof Error ? err.message : t("Could not load tasks."));
+      })
+      .finally(() => {
+        if (!cancelled) setListLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  // biome-ignore lint/correctness/useExhaustiveDependencies: refresh explicitly reloads the same task's artifacts on operator request.
+  useEffect(() => {
+    let cancelled = false;
+    let inFlight = false;
+    let terminal = false;
+    setReview(EMPTY_REVIEW);
+    setReviewTaskId("");
+    setReviewed(false);
+    setError("");
+    setTaskStatus("");
+    if (!selectedTask || !selectedTarget) {
+      setLoading(false);
+      return;
+    }
+    const id = selectedTask.id;
+    async function load() {
+      if (inFlight || cancelled) return;
+      inFlight = true;
+      setLoading(true);
+      // A refresh invalidates the operator's prior review and all export buttons
+      // until the new task snapshot has been validated.
+      setReviewed(false);
+      try {
+        const task = await api.task(id);
+        const next = await loadBlueprintArtifacts(api, id, selectedTarget);
+        if (cancelled) return;
+        terminal = ["done", "failed", "timeout"].includes(task.status);
+        if (next.blueprint)
+          next.blueprint.collection_status = { task_status: task.status, pending_runs: next.pendingRuns };
+        setTaskStatus(task.status);
+        setReview(next);
+        setReviewTaskId(id);
+        setError("");
+      } catch (err) {
+        if (!cancelled) {
+          setError(err instanceof Error ? err.message : t("Could not load blueprint."));
+          setReview(EMPTY_REVIEW);
+        }
+      } finally {
+        inFlight = false;
+        if (!cancelled) setLoading(false);
+      }
+    }
+    void load();
+    const stopPolling = setVisibleInterval(async () => {
+      if (!terminal) await load();
+    }, 15000);
+    return () => {
+      cancelled = true;
+      stopPolling();
+    };
+  }, [selectedTask, selectedTarget, refresh]);
+
+  async function create(e: React.FormEvent) {
+    e.preventDefault();
+    if (!authorized || creatingRef.current) return;
+    creatingRef.current = true;
+    setCreating(true);
+    try {
+      const task = await api.createTask(createBlueprintTask(target, name, brief));
+      setTasks((items) => [task, ...items.filter((item) => item.id !== task.id)]);
+      setTaskId(task.id);
+      setAuthorized(false);
+      toast.success(t("Blueprint task started."));
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : t("Could not create task."));
+    } finally {
+      creatingRef.current = false;
+      setCreating(false);
+    }
+  }
+
+  // Do not render a previous task's data during a URL/selection transition.
+  const blueprint = reviewTaskId === taskId ? review.blueprint : null;
+  const claims = blueprint ? BLUEPRINT_SECTIONS.flatMap((key) => blueprint.sections[key]) : [];
+  const canExport = !!blueprint && reviewed && !loading && !error;
+
+  return (
+    <div className="mx-auto flex w-full max-w-7xl flex-col gap-6">
+      <header className="rounded-2xl border bg-gradient-to-br from-orange-500/10 via-background to-background p-6 md:p-8">
+        <div className="mb-3 flex items-center gap-2 font-medium text-orange-600 text-sm">
+          <ScanLine className="size-4" /> BombAI
+        </div>
+        <h1 className="font-semibold text-3xl tracking-tight">{t("From website to blueprint")}</h1>
+        <p className="mt-3 max-w-3xl text-muted-foreground">
+          {t(
+            "Observe an authorized website, map its behavior, and prepare an evidence-backed specification for an independent implementation.",
+          )}
+        </p>
+        <p className="mt-3 text-muted-foreground text-sm">
+          {t(
+            "Blueprint generation only. Application code generation and automated comparison are not included in this version.",
+          )}
+        </p>
+      </header>
+
+      <div className="grid items-start gap-6 lg:grid-cols-[360px_minmax(0,1fr)]">
+        <div className="space-y-6">
+          <Card>
+            <CardHeader>
+              <CardTitle>{t("New blueprint task")}</CardTitle>
+            </CardHeader>
+            <CardContent>
+              <form onSubmit={create} className="space-y-4">
+                <div className="space-y-2">
+                  <Label htmlFor="bombai-target">{t("Website URL")}</Label>
+                  <Input
+                    id="bombai-target"
+                    type="url"
+                    required
+                    maxLength={4096}
+                    placeholder="https://example.com"
+                    value={target}
+                    onChange={(e) => setTarget(e.target.value)}
+                  />
+                </div>
+                <div className="space-y-2">
+                  <Label htmlFor="bombai-name">{t("Project name")}</Label>
+                  <Input id="bombai-name" maxLength={120} value={name} onChange={(e) => setName(e.target.value)} />
+                </div>
+                <div className="space-y-2">
+                  <Label htmlFor="bombai-brief">{t("Observation brief")}</Label>
+                  <Textarea
+                    id="bombai-brief"
+                    maxLength={8000}
+                    rows={4}
+                    value={brief}
+                    onChange={(e) => setBrief(e.target.value)}
+                    placeholder={t(
+                      "Describe the pages, roles and workflows to document. Use synthetic examples; add test credentials in the task controls.",
+                    )}
+                  />
+                </div>
+                <label className="flex items-start gap-2 text-sm">
+                  <input
+                    type="checkbox"
+                    className="mt-1"
+                    checked={authorized}
+                    onChange={(e) => setAuthorized(e.target.checked)}
+                    required
+                  />
+                  <span>{t("I own this website or have permission to assess and document it.")}</span>
+                </label>
+                <p className="text-muted-foreground text-xs">
+                  {t(
+                    "The selected hostname is scoped explicitly. Additional hosts require approval. Your configured model, sandbox and execution rules apply.",
+                  )}
+                </p>
+                <Button className="w-full" disabled={!authorized || creating} type="submit">
+                  {creating ? t("Starting…") : t("Start observation")}
+                  <ArrowRight className="size-4" />
+                </Button>
+              </form>
+            </CardContent>
+          </Card>
+          <Card>
+            <CardHeader>
+              <CardTitle>{t("Blueprint tasks")}</CardTitle>
+            </CardHeader>
+            <CardContent className="space-y-2">
+              {listLoading && <p className="text-muted-foreground text-sm">{t("Loading…")}</p>}
+              {listError && (
+                <p role="alert" className="text-destructive text-sm">
+                  {listError}
+                </p>
+              )}
+              {!listLoading && !listError && !tasks.length && (
+                <p className="text-muted-foreground text-sm">{t("No blueprint tasks yet.")}</p>
+              )}
+              {tasks.map((task) => (
+                <button
+                  key={task.id}
+                  type="button"
+                  aria-pressed={task.id === taskId}
+                  onClick={() => setTaskId(task.id)}
+                  className={`block w-full rounded-lg border p-3 text-left text-sm transition-colors hover:bg-muted ${task.id === taskId ? "border-orange-500 bg-orange-500/5" : "border-transparent"}`}
+                >
+                  <span className="block break-words font-medium">{task.name}</span>
+                  <span className="text-muted-foreground">
+                    #{task.id} · {task.id === taskId && taskStatus ? taskStatus : task.status}
+                  </span>
+                </button>
+              ))}
+            </CardContent>
+          </Card>
+        </div>
+
+        <div className="min-w-0 space-y-5" aria-busy={loading}>
+          {!taskId && (
+            <Card>
+              <CardContent className="flex min-h-64 flex-col items-center justify-center gap-3 text-center">
+                <Layers3 className="size-9 text-orange-500" />
+                <h2 className="font-semibold text-xl">{t("An architecture you can inspect")}</h2>
+                <p className="max-w-md text-muted-foreground">
+                  {t(
+                    "Create or select a task to review pages, API contracts, workflows, design components and implementation gaps.",
+                  )}
+                </p>
+              </CardContent>
+            </Card>
+          )}
+          {taskId && !listLoading && !selectedTask && <p role="alert">{t("Blueprint task not found.")}</p>}
+          {selectedTask && (
+            <>
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h2 className="font-semibold text-xl">{selectedTask.name}</h2>
+                  <p className="break-all text-muted-foreground text-sm">{selectedTarget}</p>
+                </div>
+                <div className="flex gap-2">
+                  <Button variant="outline" disabled={loading} onClick={() => setRefresh((n) => n + 1)}>
+                    <RefreshCw className={`size-4 ${loading ? "animate-spin" : ""}`} />
+                    {t("Refresh")}
+                  </Button>
+                  <Button variant="outline" asChild>
+                    <Link href={`/function/tasks/detail?id=${encodeURIComponent(taskId)}`}>{t("Open task")}</Link>
+                  </Button>
+                </div>
+              </div>
+              {error && (
+                <p role="alert" className="rounded-lg border border-destructive/30 p-4 text-destructive">
+                  {error}
+                </p>
+              )}
+              {review.errors.length > 0 && reviewTaskId === taskId && (
+                <div role="alert" className="rounded-lg border border-destructive/30 p-4 text-sm">
+                  <p className="mb-2 font-medium">
+                    {t("Artifact validation failed. Exports are blocked until every existing artifact is valid.")}
+                  </p>
+                  <ul className="list-inside list-disc break-all">
+                    {review.errors.map((message) => (
+                      <li key={message}>{message}</li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+              {!blueprint && !error && !review.errors.length && (
+                <Card>
+                  <CardContent className="space-y-3 py-8">
+                    <h3 className="font-medium">
+                      {loading ? t("Reading task artifacts…") : t("Waiting for worker artifacts")}
+                    </h3>
+                    <p className="text-muted-foreground text-sm">
+                      {t(
+                        "Workers write bombai-blueprint.json in their run directories. This screen refreshes while the task is active. Open the task to inspect progress, answer questions or resolve approvals.",
+                      )}
+                    </p>
+                    {["done", "failed", "timeout"].includes(taskStatus) && (
+                      <p className="text-sm">
+                        {t(
+                          "The task has ended. If no artifact was written, inspect its trace and rerun the observation work.",
+                        )}
+                      </p>
+                    )}
+                  </CardContent>
+                </Card>
+              )}
+              {blueprint && (
+                <>
+                  <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
+                    {["observed", "inferred", "unknown"].map((confidence) => (
+                      <Card key={confidence}>
+                        <CardContent className="pt-4">
+                          <div className="font-semibold text-2xl">
+                            {claims.filter((c) => c.confidence === confidence).length}
+                          </div>
+                          <div className="text-muted-foreground text-sm">{t(confidence)}</div>
+                        </CardContent>
+                      </Card>
+                    ))}
+                    <Card>
+                      <CardContent className="pt-4">
+                        <div className="font-semibold text-2xl">{review.artifacts.length}</div>
+                        <div className="text-muted-foreground text-sm">{t("Artifacts")}</div>
+                      </CardContent>
+                    </Card>
+                  </div>
+                  <Card>
+                    <CardContent className="space-y-4 pt-6">
+                      <p className="whitespace-pre-wrap">{blueprint.summary}</p>
+                      <p className="text-muted-foreground text-sm">
+                        {t(
+                          "Evidence references are reported by agents and have not been independently verified. Review them before handing this specification to a builder.",
+                        )}
+                      </p>
+                      <p className="text-muted-foreground text-sm">
+                        {t(
+                          "Empty sections and unfinished runs are gaps, not evidence that a capability does not exist.",
+                        )}{" "}
+                        {review.pendingRuns > 0 && `${review.pendingRuns} ${t("runs without artifacts")}`}
+                      </p>
+                      <label className="flex items-start gap-2 text-sm">
+                        <input
+                          type="checkbox"
+                          className="mt-1"
+                          checked={reviewed}
+                          disabled={loading}
+                          onChange={(e) => setReviewed(e.target.checked)}
+                        />
+                        <span>{t("I have reviewed the evidence references, hypotheses and open questions.")}</span>
+                      </label>
+                      <div className="flex flex-wrap gap-2">
+                        <Button
+                          disabled={!canExport}
+                          onClick={() =>
+                            download(JSON.stringify(blueprint, null, 2), `bombai-${taskId}.json`, "application/json")
+                          }
+                        >
+                          <Download className="size-4" />
+                          JSON
+                        </Button>
+                        <Button
+                          variant="outline"
+                          disabled={!canExport}
+                          onClick={() => download(blueprintMarkdown(blueprint), `bombai-${taskId}.md`, "text/markdown")}
+                        >
+                          Markdown
+                        </Button>
+                        <Button
+                          variant="outline"
+                          disabled={!canExport}
+                          onClick={() => download(blueprintDiagram(blueprint), `bombai-${taskId}.mmd`, "text/plain")}
+                        >
+                          Mermaid
+                        </Button>
+                        <Button
+                          variant="outline"
+                          disabled={!canExport}
+                          onClick={() =>
+                            download(
+                              reconstructionBrief(blueprint),
+                              `bombai-${taskId}-implementation.md`,
+                              "text/markdown",
+                            )
+                          }
+                        >
+                          {t("Implementation brief")}
+                        </Button>
+                      </div>
+                    </CardContent>
+                  </Card>
+                  <div className="flex flex-wrap gap-2" role="tablist" aria-label={t("Blueprint sections")}>
+                    {BLUEPRINT_SECTIONS.map((key) => (
+                      <Button
+                        key={key}
+                        role="tab"
+                        aria-selected={section === key}
+                        aria-controls={`bombai-panel-${key}`}
+                        id={`bombai-tab-${key}`}
+                        variant={section === key ? "default" : "outline"}
+                        onClick={() => setSection(key)}
+                      >
+                        {t(SECTION_LABELS[key])}{" "}
+                        <span className="text-xs opacity-70">{blueprint.sections[key].length}</span>
+                      </Button>
+                    ))}
+                  </div>
+                  <div
+                    role="tabpanel"
+                    id={`bombai-panel-${section}`}
+                    aria-labelledby={`bombai-tab-${section}`}
+                    className="space-y-3"
+                  >
+                    {!blueprint.sections[section].length && (
+                      <p className="rounded-lg border border-dashed p-5 text-muted-foreground">
+                        {t("Not documented. Further observation or operator input is needed.")}
+                      </p>
+                    )}
+                    {blueprint.sections[section].map((claim) => (
+                      <Card key={claim.id}>
+                        <CardContent className="space-y-3 pt-5">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <h3 className="font-medium">{claim.title}</h3>
+                            <span
+                              className={`rounded-full px-2 py-1 text-xs ${claim.confidence === "observed" ? "bg-emerald-500/10 text-emerald-700 dark:text-emerald-400" : claim.confidence === "inferred" ? "bg-amber-500/10 text-amber-700 dark:text-amber-400" : "bg-muted text-muted-foreground"}`}
+                            >
+                              {t(claim.confidence)}
+                            </span>
+                          </div>
+                          <p className="whitespace-pre-wrap break-words text-sm">{claim.specification}</p>
+                          <p className="text-muted-foreground text-sm">
+                            <strong>{t("Validation")}: </strong>
+                            {claim.validation}
+                          </p>
+                          {claim.evidence_ids.length > 0 && (
+                            <ul className="space-y-2 border-t pt-3 text-xs">
+                              {claim.evidence_ids.map((id) => {
+                                const evidence = blueprint.evidence.find((item) => item.id === id);
+                                return (
+                                  <li key={id} className="break-all">
+                                    <span className="font-mono">{id}</span> · {evidence?.kind} · {evidence?.reference}
+                                    <p className="mt-1 text-muted-foreground">{evidence?.description}</p>
+                                  </li>
+                                );
+                              })}
+                            </ul>
+                          )}
+                        </CardContent>
+                      </Card>
+                    ))}
+                  </div>
+                  <Card>
+                    <CardHeader>
+                      <CardTitle>{t("Open questions")}</CardTitle>
+                    </CardHeader>
+                    <CardContent>
+                      <ul className="list-inside list-disc space-y-2 text-sm">
+                        {blueprint.open_questions.map((question, i) => (
+                          <li key={`${i}-${question}`}>{question}</li>
+                        ))}
+                      </ul>
+                      {!blueprint.open_questions.length && (
+                        <p className="text-muted-foreground text-sm">
+                          {t("No open questions were reported; review missing sections before implementation.")}
+                        </p>
+                      )}
+                    </CardContent>
+                  </Card>
+                  <Card>
+                    <CardHeader>
+                      <CardTitle>{t("Reconstruction plan")}</CardTitle>
+                    </CardHeader>
+                    <CardContent>
+                      <ol className="list-inside list-decimal space-y-2 text-sm">
+                        {blueprint.reconstruction_steps.map((step, i) => (
+                          <li key={`${i}-${step}`}>{step}</li>
+                        ))}
+                      </ol>
+                    </CardContent>
+                  </Card>
+                </>
+              )}
+            </>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}

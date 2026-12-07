@@ -1,13 +1,18 @@
 <div align="center">
 
-<img src="web/public/logo.svg" width="84" alt="ARTEX logo" />
+<img src="web/public/bombai.svg" width="84" alt="BombAI logo" />
 
-# ARTEX
+# BombAI
 
-**Autonomous penetration testing that keeps its receipts.**
+**From authorized website observations to architecture blueprints.**
 
 
-Self-hosted multi-agent offensive security. A planner explores, workers run real tools,
+BombAI adds a website observation task launcher, structured architecture artifacts,
+a review screen and JSON/Markdown/Mermaid/implementation-brief exports. Start with
+[the BombAI workflow](docs/bombai/README.md). This version produces specifications;
+replacement application code generation is a future phase.
+
+Built on ARTEX's self-hosted multi-agent offensive-security engine. A planner explores, workers run real tools,
 and every finding stays bound to the assets and HTTP traffic that prove it.
 
 [![Release](https://img.shields.io/github/v/release/BaaRai/ARTEX?label=release&color=6b34db)](https://github.com/BaaRai/ARTEX/releases)

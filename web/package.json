@@ -1,5 +1,5 @@
 {
-  "name": "artex-web",
+  "name": "bombai-web",
   "version": "2.2.0",
   "private": true,
   "scripts": {
@@ -29,10 +29,13 @@
     "test:activity-merge": "node --test src/lib/activity-merge.test.mjs",
     "test:chat-mentions": "node --test src/lib/chat-mentions.test.mjs",
     "test:format": "node --test src/lib/format.test.mjs",
-    "test:http-href": "node --test src/lib/http-href.test.mjs"
+    "test:http-href": "node --test src/lib/http-href.test.mjs",
+    "test:bombai": "node --import ./scripts/register-alias.mjs --test src/lib/bombai.test.mjs src/lib/bombai-integration.test.mjs"
   },
   "lint-staged": {
-    "*.{js,ts,jsx,tsx}": ["biome check --write --no-errors-on-unmatched"]
+    "*.{js,ts,jsx,tsx}": [
+      "biome check --write --no-errors-on-unmatched"
+    ]
   },
   "dependencies": {
     "@antv/g6": "^5.1.1",
