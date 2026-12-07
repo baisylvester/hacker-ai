@@ -5,25 +5,54 @@ into evidence-backed architecture and independent implementation specifications.
 
 ## Use
 
-### Generate a prompt without a backend
+### Analyze a public website and generate its reconstruction prompt
 
-Open **Blueprints**, enter a website URL and optional project name/rebuild
-requirements, then select **Generate prompt**. Copy the result into your coding
-agent or download it as a text file. This action runs locally, needs no task,
-model profile or execution backend, and never contacts the target. It produces
-instructions rather than pretending to have analyzed the website.
+From `web/`, run `npm ci` and `npm run dev:bombai`. This starts the UI on
+`http://127.0.0.1:3187/function/blueprints` and the live public collector on
+`127.0.0.1:3190`. The collector does not need Docker, PostgreSQL or an LLM.
+The separate ARTEX task screens use synthetic demo data unless
+`NEXT_PUBLIC_MOCK=0` is supplied with a configured ARTEX backend.
 
-The prompt covers public-page observation, evidence-backed architecture mapping,
-an independent implementation, and visual/functional validation. It separates
-observed facts from inferred or unknown internals. Restricted areas still require
-explicit authorization. Editing any input invalidates the generated text until
-you regenerate it, so a previous target's prompt cannot be exported accidentally.
+Enter a public HTTP(S) URL and optional project name/rebuild requirements, then
+select **Analyze website and generate prompt**. BombAI collects up to four public
+HTML pages and four same-origin external CSS files, following ordinary discovered
+links. It extracts headings, semantic hierarchy, component counts, navigation,
+buttons, form field definitions (never values), image references, asset inventories,
+declared CSS tokens/layout rules/fonts/media queries, and technology signals.
+
+The result embeds those **collected details**, source URLs/statuses/content hashes
+and collection gaps into a ready-to-use coding-agent prompt. It does not hand off
+the entire discovery step to the next agent. Copy/download the prompt or download
+the raw collected-details JSON. Editing inputs invalidates the old output.
+
+This mode never executes the target's JavaScript, submits forms, fetches private
+source, or retrieves API response schemas. CSS is declared, not computed, and rule
+samples are bounded. Screenshots, authenticated workflows and private backend
+topology remain unknown. Access challenges and pages with no useful HTML structure
+fail explicitly; there is no generic or demo-results fallback for this action.
+
+The collector is loopback-only and accepts JSON POST requests only from configured
+local UI origins. It validates public IPv4 destinations, rejects private/reserved
+networks and nonstandard ports, pins each dial to its validated DNS result, rechecks
+redirects, limits response sizes/time/concurrency, and never forwards the UI's
+Authorization header or cookies. Only apex/www canonical redirects and HTTPS
+upgrades are allowed on entry; subsequent collection stays same-origin. IPv6-only
+sites are not supported in this initial transport.
+
+`BOMBAI_WEB_PORT` and `BOMBAI_ANALYZER_PORT` configure the launcher ports.
+`BOMBAI_ANALYZER_URL` configures the Next.js development proxy;
+`BOMBAI_ANALYZER_ORIGINS` configures exact allowed browser origins when running the
+collector separately with `npm run start:analyzer`. Static-export/Go deployments
+must explicitly proxy `/api/bombai/public-analysis` to this service and configure
+their permitted origin; the embedded Go server does not implement this Node route.
+Do not expose the collector directly as an unrestricted public proxy.
 
 ### Collect blueprint evidence with observation tasks
 
 1. Deploy with the existing ARTEX installation instructions. Configure an LLM
    profile and the required runner/worker/egress sandbox. Configure browser tools
-   if browser-based observation is needed. BombAI introduces no extra service.
+   if browser-based observation is needed. These task controls remain separate
+   from the lightweight public collector above.
 2. Open **Blueprints** (`/function/blueprints`). Enter a clean HTTP(S) URL, project
    name and observation brief. Confirm your authority to document the target.
 3. Expand **Run an observation task** and start observation. The existing task API creates a normal task with the
@@ -42,7 +71,8 @@ you regenerate it, so a previous target's prompt cannot be exported accidentally
 
 ## What ships
 
-- Product branding, logo and a dedicated task launcher/review screen.
+- Product branding, a live public HTML/CSS collector, site-specific reconstruction
+  prompt generation, and a separate task launcher/review screen.
 - A versioned structured artifact format and worker collection skill.
 - Eight architecture sections: pages, components, workflows, API, data,
   authentication, integrations and deployment.
@@ -102,7 +132,16 @@ No target website is contacted by these checks. Automated unit/integration tests
 use synthetic workspace artifacts and task inputs. An actual model/runner/browser
 engagement requires a configured deployment and an authorized target.
 
-For a synthetic UI demo, run `NEXT_PUBLIC_MOCK=1 npm run dev` (set the environment
-variable using your shell's syntax). New blueprint tasks then finish with clearly
-labeled demo artifacts; they never contact the entered website. Some new explanatory
-copy uses English fallback in the existing translated interfaces.
+`NEXT_PUBLIC_MOCK=1` affects the separate ARTEX task APIs only. Public analysis
+always calls the real collector and fails clearly if it is unavailable. Some new
+explanatory copy uses English fallback in the existing translated interfaces.
+
+The explicit live check makes real public requests through the UI proxy:
+
+```sh
+npm run test:bombai:live -- https://your-public-test-site.example/
+```
+
+It checks that collected titles, source IDs and hashes are embedded in the generated
+prompt, and that collection limitations are preserved. The offline suite uses
+synthetic HTTP/parser fixtures and never contacts a target website.

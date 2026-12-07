@@ -23,11 +23,13 @@ import {
   blueprintMarkdown,
   createBlueprintTask,
   generateSiteRebuildPrompt,
+  normalizeTarget,
   reconstructionBrief,
 } from "@/lib/bombai";
 import { type BlueprintReview, loadBlueprintArtifacts } from "@/lib/bombai-artifacts";
 import { MOCK } from "@/lib/mock/enabled";
 import { setVisibleInterval } from "@/lib/polling";
+import type { PublicSiteAnalysis } from "@/lib/public-site-analysis";
 import type { Task } from "@/lib/types";
 
 const SECTION_LABELS: Record<BlueprintSection, string> = {
@@ -58,6 +60,10 @@ export default function BlueprintsPage() {
   const [name, setName] = useState("");
   const [brief, setBrief] = useState("");
   const [generatedPrompt, setGeneratedPrompt] = useState<{ inputs: string; text: string } | null>(null);
+  const [analysis, setAnalysis] = useState<PublicSiteAnalysis | null>(null);
+  const [analyzing, setAnalyzing] = useState(false);
+  const analysisController = useRef<AbortController | null>(null);
+  const analysisSequence = useRef(0);
   const promptRef = useRef<HTMLTextAreaElement>(null);
   const promptInputs = JSON.stringify([target, name, brief]);
   const currentPrompt = generatedPrompt?.inputs === promptInputs ? generatedPrompt.text : "";
@@ -152,13 +158,35 @@ export default function BlueprintsPage() {
     };
   }, [selectedTask, selectedTarget, refresh]);
 
-  function generatePrompt(e: React.FormEvent) {
+  useEffect(() => {
+    return () => {
+      analysisController.current?.abort();
+      analysisSequence.current++;
+    };
+  }, []);
+
+  async function generatePrompt(e: React.FormEvent) {
     e.preventDefault();
+    if (analyzing) return;
+    const sequence = ++analysisSequence.current;
+    const controller = new AbortController();
+    analysisController.current = controller;
+    setAnalyzing(true);
+    setGeneratedPrompt(null);
+    setAnalysis(null);
     try {
-      setGeneratedPrompt({ inputs: promptInputs, text: generateSiteRebuildPrompt(target, name, brief) });
+      const normalized = normalizeTarget(target);
+      const collected = await api.analyzePublicSite(normalized, controller.signal);
+      const text = generateSiteRebuildPrompt(normalized, name, brief, collected);
+      if (sequence !== analysisSequence.current) return;
+      setAnalysis(collected);
+      setGeneratedPrompt({ inputs: promptInputs, text });
     } catch (err) {
+      if (sequence !== analysisSequence.current || controller.signal.aborted) return;
       setGeneratedPrompt(null);
       toast.error(err instanceof Error ? err.message : t("Could not generate prompt."));
+    } finally {
+      if (sequence === analysisSequence.current) setAnalyzing(false);
     }
   }
 
@@ -202,7 +230,7 @@ export default function BlueprintsPage() {
       <header className="rounded-2xl border bg-gradient-to-br from-orange-500/10 via-background to-background p-6 md:p-8">
         {MOCK && (
           <p role="status" className="mb-4 rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-sm">
-            {t("Observation tasks are in demo mode. Prompt generation works locally and does not contact the website.")}
+            {t("Public-page analysis is live. The separate ARTEX observation tasks still use demo data.")}
           </p>
         )}
         <div className="mb-3 flex items-center gap-2 font-medium text-orange-600 text-sm">
@@ -210,11 +238,13 @@ export default function BlueprintsPage() {
         </div>
         <h1 className="font-semibold text-3xl tracking-tight">{t("From website to blueprint")}</h1>
         <p className="mt-3 max-w-3xl text-muted-foreground">
-          {t("Enter a website URL to generate a prompt for architecture analysis and a working reconstruction.")}
+          {t(
+            "Enter a website URL to collect its public page structure and declared styles, then generate a rebuild prompt containing those details.",
+          )}
         </p>
         <p className="mt-3 text-muted-foreground text-sm">
           {t(
-            "Run the generated prompt in your coding agent to inspect the target and build the application. BombAI does not execute the prompt automatically.",
+            "The prompt includes collected details and explicit gaps. Private backend architecture and JavaScript-only behavior cannot be recovered by this public HTML/CSS collector.",
           )}
         </p>
       </header>
@@ -226,7 +256,7 @@ export default function BlueprintsPage() {
               <CardTitle>{t("Create a website prompt")}</CardTitle>
             </CardHeader>
             <CardContent>
-              <form onSubmit={generatePrompt} className="space-y-4">
+              <form onSubmit={(e) => void generatePrompt(e)} className="space-y-4">
                 <div className="space-y-2">
                   <Label htmlFor="bombai-target">{t("Website URL")}</Label>
                   <Input
@@ -236,12 +266,19 @@ export default function BlueprintsPage() {
                     maxLength={4096}
                     placeholder="https://example.com"
                     value={target}
+                    disabled={analyzing}
                     onChange={(e) => setTarget(e.target.value)}
                   />
                 </div>
                 <div className="space-y-2">
                   <Label htmlFor="bombai-name">{t("Project name")}</Label>
-                  <Input id="bombai-name" maxLength={120} value={name} onChange={(e) => setName(e.target.value)} />
+                  <Input
+                    id="bombai-name"
+                    maxLength={120}
+                    value={name}
+                    disabled={analyzing}
+                    onChange={(e) => setName(e.target.value)}
+                  />
                 </div>
                 <div className="space-y-2">
                   <Label htmlFor="bombai-brief">{t("Rebuild requirements")}</Label>
@@ -250,6 +287,7 @@ export default function BlueprintsPage() {
                     maxLength={8000}
                     rows={4}
                     value={brief}
+                    disabled={analyzing}
                     onChange={(e) => setBrief(e.target.value)}
                     placeholder={t(
                       "Describe the pages, design, features and workflows to recreate. Do not include credentials.",
@@ -258,11 +296,11 @@ export default function BlueprintsPage() {
                 </div>
                 <p className="text-muted-foreground text-sm">
                   {t(
-                    "Generate a ready-to-copy analysis and rebuild prompt. This works locally without contacting the website or starting an observation task.",
+                    "This makes bounded public GET requests to up to four pages and four same-origin stylesheets. It does not submit forms, execute website scripts or access private networks.",
                   )}
                 </p>
-                <Button className="w-full" type="submit" disabled={!target.trim()}>
-                  {t("Generate prompt")}
+                <Button className="w-full" type="submit" disabled={!target.trim() || analyzing}>
+                  {analyzing ? t("Collecting website details…") : t("Analyze website and generate prompt")}
                   <ArrowRight className="size-4" />
                 </Button>
                 <details className="rounded-lg border p-3">
@@ -329,6 +367,25 @@ export default function BlueprintsPage() {
         </div>
 
         <div className="min-w-0 space-y-5" aria-busy={loading}>
+          {analyzing && (
+            <Card>
+              <CardContent className="space-y-2 py-8" role="status">
+                <RefreshCw className="size-5 animate-spin" />
+                <p>{t("Reading public HTML and styles. The prompt will appear after actual details are collected.")}</p>
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => {
+                    analysisSequence.current++;
+                    analysisController.current?.abort();
+                    setAnalyzing(false);
+                  }}
+                >
+                  {t("Cancel")}
+                </Button>
+              </CardContent>
+            </Card>
+          )}
           {currentPrompt && (
             <Card>
               <CardHeader>
@@ -337,9 +394,34 @@ export default function BlueprintsPage() {
               <CardContent className="space-y-4">
                 <p className="text-muted-foreground text-sm">
                   {t(
-                    "These are instructions for an AI agent, not findings about the website. Review the prompt, then copy it into your coding agent.",
+                    "This prompt contains the collected website snapshot. Review its source references and gaps, then copy it into your coding agent to build the reconstruction.",
                   )}
                 </p>
+                {analysis && (
+                  <p className="text-muted-foreground text-sm">
+                    {analysis.pages.length} {t("pages collected")} · {analysis.evidence.length} {t("source records")} ·{" "}
+                    {analysis.gaps.length} {t("collection gaps")}
+                    <br />
+                    {analysis.canonical_url}
+                  </p>
+                )}
+                {analysis && (
+                  <details className="rounded-lg border p-3 text-sm">
+                    <summary className="cursor-pointer font-medium">{t("Collected sources and limitations")}</summary>
+                    <ul className="mt-3 list-inside list-disc space-y-2">
+                      {analysis.pages.map((page) => (
+                        <li key={page.evidence_id} className="break-all">
+                          {page.title || page.route} — {page.url}
+                        </li>
+                      ))}
+                    </ul>
+                    <ul className="mt-3 list-inside list-disc space-y-2 text-muted-foreground">
+                      {analysis.gaps.map((gap) => (
+                        <li key={gap}>{gap}</li>
+                      ))}
+                    </ul>
+                  </details>
+                )}
                 <div className="flex flex-wrap gap-2">
                   <Button type="button" onClick={() => void copyPrompt()}>
                     <Copy className="size-4" />
@@ -353,6 +435,17 @@ export default function BlueprintsPage() {
                     <Download className="size-4" />
                     {t("Download prompt")}
                   </Button>
+                  {analysis && (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      onClick={() =>
+                        download(JSON.stringify(analysis, null, 2), "bombai-collected-details.json", "application/json")
+                      }
+                    >
+                      {t("Download collected details")}
+                    </Button>
+                  )}
                 </div>
                 <Label htmlFor="bombai-generated-prompt">{t("Generated prompt")}</Label>
                 <Textarea

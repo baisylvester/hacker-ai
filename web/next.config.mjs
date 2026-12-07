@@ -25,18 +25,18 @@ const nextConfig = {
         images: { unoptimized: true },
         trailingSlash: true,
       }
-    : isMock
-      ? {
-          // Vercel mock demo: no backend, no /api reverse proxy needed.
-          images: { unoptimized: true },
-        }
-      : {
-          // Dev: reverse-proxy /api/* to the Go backend (default :8787, override with AUTOPENTEST_API).
-          async rewrites() {
-            const backend = process.env.AUTOPENTEST_API ?? "http://localhost:8787";
-            return [{ source: "/api/:path*", destination: `${backend}/api/:path*` }];
-          },
-        }),
+    : {
+        ...(isMock ? { images: { unoptimized: true } } : {}),
+        // Dev: reverse-proxy /api/* to the Go backend (default :8787, override with AUTOPENTEST_API).
+        async rewrites() {
+          const backend = process.env.AUTOPENTEST_API ?? "http://localhost:8787";
+          const analyzer = process.env.BOMBAI_ANALYZER_URL ?? "http://127.0.0.1:3190";
+          return [
+            { source: "/api/bombai/public-analysis", destination: `${analyzer}/api/bombai/public-analysis` },
+            ...(!isMock ? [{ source: "/api/:path*", destination: `${backend}/api/:path*` }] : []),
+          ];
+        },
+      }),
 };
 
 export default nextConfig;

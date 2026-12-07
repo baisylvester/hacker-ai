@@ -2881,5 +2881,18 @@
   "Copy prompt": "İstemi kopyala",
   "Download prompt": "İstemi indir",
   "Generated prompt": "Oluşturulan istem",
-  "Enter a website URL and select Generate prompt. Observation tasks are available separately for collecting evidence.": "Enter a website URL and select Generate prompt. Observation tasks are available separately for collecting evidence."
+  "Enter a website URL and select Generate prompt. Observation tasks are available separately for collecting evidence.": "Enter a website URL and select Generate prompt. Observation tasks are available separately for collecting evidence.",
+  "Public-page analysis is live. The separate ARTEX observation tasks still use demo data.": "Public-page analysis is live. The separate ARTEX observation tasks still use demo data.",
+  "Enter a website URL to collect its public page structure and declared styles, then generate a rebuild prompt containing those details.": "Enter a website URL to collect its public page structure and declared styles, then generate a rebuild prompt containing those details.",
+  "The prompt includes collected details and explicit gaps. Private backend architecture and JavaScript-only behavior cannot be recovered by this public HTML/CSS collector.": "The prompt includes collected details and explicit gaps. Private backend architecture and JavaScript-only behavior cannot be recovered by this public HTML/CSS collector.",
+  "This makes bounded public GET requests to up to four pages and four same-origin stylesheets. It does not submit forms, execute website scripts or access private networks.": "This makes bounded public GET requests to up to four pages and four same-origin stylesheets. It does not submit forms, execute website scripts or access private networks.",
+  "Collecting website details…": "Web sitesi ayrıntıları toplanıyor…",
+  "Analyze website and generate prompt": "Web sitesini analiz et ve istem oluştur",
+  "Reading public HTML and styles. The prompt will appear after actual details are collected.": "Reading public HTML and styles. The prompt will appear after actual details are collected.",
+  "This prompt contains the collected website snapshot. Review its source references and gaps, then copy it into your coding agent to build the reconstruction.": "This prompt contains the collected website snapshot. Review its source references and gaps, then copy it into your coding agent to build the reconstruction.",
+  "pages collected": "pages collected",
+  "source records": "source records",
+  "collection gaps": "collection gaps",
+  "Collected sources and limitations": "Collected sources and limitations",
+  "Download collected details": "Toplanan ayrıntıları indir"
 }

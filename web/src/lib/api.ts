@@ -9,6 +9,7 @@ import { clearSession } from "@/lib/auth";
 import type { ChatMention } from "@/lib/chat-mentions";
 import { MOCK } from "@/lib/mock/enabled";
 import { mockHandle } from "@/lib/mock/handler";
+import type { PublicSiteAnalysis } from "@/lib/public-site-analysis";
 import { SSEStream } from "@/lib/sse";
 import type {
   ActiveFindingRetest,
@@ -307,6 +308,24 @@ export const api = {
     post<{ token: string }>("/auth/init", { password, setup_token: setupToken }),
   changePassword: (oldPassword: string, newPassword: string) =>
     post<{ ok: boolean }>("/auth/change-password", { old_password: oldPassword, new_password: newPassword }),
+
+  // This collector is always live, including when unrelated ARTEX screens use mocks.
+  analyzePublicSite: async (url: string, signal?: AbortSignal): Promise<PublicSiteAnalysis> => {
+    const response = await apiFetch("/bombai/public-analysis", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ url }),
+      signal,
+    });
+    if (!response.ok)
+      throw new Error(
+        await errorMessage(
+          response,
+          "Public analyzer unavailable. Start BombAI with npm run dev:bombai and try again.",
+        ),
+      );
+    return response.json() as Promise<PublicSiteAnalysis>;
+  },
 
   // ---- tasks ----
   tasks: (companyId: number | null = null) =>
